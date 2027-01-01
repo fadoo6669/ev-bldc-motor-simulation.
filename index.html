@@ -1,0 +1,546 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>EV Engineering Lab - Live BLDC Motor Drive Simulation</title>
+  <style>
+    :root {
+      --bg: #0d1017;
+      --panel: #161b26;
+      --border: #2a3244;
+      --text: #e6edf3;
+      --muted: #9aa4b2;
+      --accent: #ef4444;
+      --cyan: #22d3ee;
+      --green: #22c55e;
+      --yellow: #eab308;
+      --magenta: #d946ef;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: 'Segoe UI', system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      padding: 14px;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 18px;
+      margin-bottom: 12px;
+    }
+    header h1 {
+      font-size: 1.15rem;
+      font-weight: 700;
+      letter-spacing: 0.3px;
+    }
+    header p {
+      font-size: 0.82rem;
+      color: var(--muted);
+    }
+    .telemetry {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    .metric {
+      background: #0f141e;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 12px;
+      min-width: 96px;
+      text-align: center;
+    }
+    .metric .label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; }
+    .metric .val { font-size: 1.05rem; font-weight: 700; color: var(--cyan); }
+    .controls {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 10px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      margin-bottom: 12px;
+      align-items: center;
+    }
+    .ctrl label {
+      display: flex;
+      justify-content: space-between;
+      font-size: 0.8rem;
+      color: var(--muted);
+      margin-bottom: 4px;
+    }
+    .ctrl label span { color: var(--text); font-weight: 600; }
+    .ctrl input[type="range"] { width: 100%; accent-color: var(--accent); cursor: pointer; }
+    .btn-row { display: flex; gap: 8px; }
+    button {
+      flex: 1;
+      padding: 8px 12px;
+      border: 1px solid var(--border);
+      border-radius: 7px;
+      background: #1f2738;
+      color: var(--text);
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.primary { background: var(--accent); border-color: var(--accent); }
+    button:hover { opacity: 0.9; }
+    .grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
+      gap: 12px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 10px 12px;
+    }
+    .card h2 {
+      font-size: 0.9rem;
+      font-weight: 600;
+      margin-bottom: 8px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .badge {
+      font-size: 0.72rem;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.15);
+      color: var(--green);
+      font-weight: 600;
+    }
+    .badge.uphill { background: rgba(239, 68, 68, 0.18); color: #f87171; }
+    canvas {
+      width: 100%;
+      height: 250px;
+      display: block;
+      background: #0f131c;
+      border-radius: 8px;
+      border: 1px solid #222a3a;
+    }
+    footer {
+      text-align: center;
+      margin-top: 12px;
+      font-size: 0.78rem;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>EV Engineering Lab — 3-Phase BLDC Motor Drive Simulation</h1>
+      <p>6-Step Commutation · Trapezoidal Back-EMF · PI Speed Control · Live Digital Twin</p>
+    </div>
+    <div class="telemetry">
+      <div class="metric"><div class="label">Speed</div><div class="val" id="m-kmh">0.0 km/h</div></div>
+      <div class="metric"><div class="label">Motor RPM</div><div class="val" id="m-rpm">0</div></div>
+      <div class="metric"><div class="label">Torque</div><div class="val" id="m-trq" style="color:var(--magenta)">0.0 N·m</div></div>
+      <div class="metric"><div class="label">Power</div><div class="val" id="m-pwr" style="color:var(--green)">0.00 kW</div></div>
+      <div class="metric"><div class="label">Sector</div><div class="val" id="m-sec" style="color:var(--yellow)">S1</div></div>
+    </div>
+  </header>
+
+  <section class="controls">
+    <div class="ctrl">
+      <label>Battery Voltage (Vdc) <span id="lbl-vdc">72 V</span></label>
+      <input type="range" id="vdc" min="36" max="120" value="72" step="2" />
+    </div>
+    <div class="ctrl">
+      <label>Target Speed (Ref) <span id="lbl-ref">1800 RPM</span></label>
+      <input type="range" id="ref" min="400" max="2400" value="1800" step="50" />
+    </div>
+    <div class="ctrl">
+      <label>Road Load / Grade <span id="lbl-load">2.5 N·m (Flat)</span></label>
+      <input type="range" id="load" min="1" max="12" value="2.5" step="0.5" />
+    </div>
+    <div class="ctrl">
+      <label>Animation Speed <span id="lbl-spd">1.0x</span></label>
+      <input type="range" id="spd" min="0.2" max="2.0" value="1.0" step="0.1" />
+    </div>
+    <div class="btn-row">
+      <button id="btn-toggle" class="primary">Pause</button>
+      <button id="btn-reset">Reset</button>
+    </div>
+  </section>
+
+  <main class="grid">
+    <div class="card">
+      <h2>3-Phase BLDC Motor (6-Step Commutation) <span class="badge" id="b-sector">Sector 1: A+ B-</span></h2>
+      <canvas id="c-motor"></canvas>
+    </div>
+    <div class="card">
+      <h2>Live EV Car Driving Animation <span class="badge" id="b-road">ROAD: FLAT</span></h2>
+      <canvas id="c-car"></canvas>
+    </div>
+    <div class="card">
+      <h2>Motor Speed (RPM) vs Reference</h2>
+      <canvas id="c-speed"></canvas>
+    </div>
+    <div class="card">
+      <h2>Electromagnetic Torque vs Road Load (N·m)</h2>
+      <canvas id="c-torque"></canvas>
+    </div>
+  </main>
+
+  <footer>Developed by Engr. M. Fahad Hussain · EV Engineering Lab Digital Twin</footer>
+
+  <script>
+    // Motor & EV Parameters
+    const R = 0.25, L = 0.0008, Ke = 0.12, Kt = 0.12, J = 0.005, B = 0.001, P = 4;
+    const gearRatio = 4.5, wheelRadius = 0.25;
+    const Kp = 0.8, Ki = 15;
+
+    let wm = 0, thetaE = 0, thetaM = 0, ia = 0, ib = 0, ic = 0, intErr = 0;
+    let Te = 0, pMech = 0, sector = 1, simTime = 0, carX = 40;
+    let running = true;
+
+    const maxHist = 220;
+    const rpmHist = [], refHist = [], trqHist = [], loadHist = [];
+
+    // UI Elements
+    const elVdc = document.getElementById('vdc');
+    const elRef = document.getElementById('ref');
+    const elLoad = document.getElementById('load');
+    const elSpd = document.getElementById('spd');
+    const btnToggle = document.getElementById('btn-toggle');
+    const btnReset = document.getElementById('btn-reset');
+
+    const updateLabels = () => {
+      document.getElementById('lbl-vdc').textContent = `${elVdc.value} V`;
+      document.getElementById('lbl-ref').textContent = `${elRef.value} RPM`;
+      const ld = parseFloat(elLoad.value);
+      const grade = ld >= 7 ? 'Uphill' : ld >= 4 ? 'Moderate' : 'Flat';
+      document.getElementById('lbl-load').textContent = `${ld.toFixed(1)} N·m (${grade})`;
+      document.getElementById('lbl-spd').textContent = `${parseFloat(elSpd.value).toFixed(1)}x`;
+      const bRoad = document.getElementById('b-road');
+      if (ld >= 7) {
+        bRoad.textContent = `ROAD: UPHILL (${ld.toFixed(1)} N·m)`;
+        bRoad.classList.add('uphill');
+      } else {
+        bRoad.textContent = `ROAD: FLAT (${ld.toFixed(1)} N·m)`;
+        bRoad.classList.remove('uphill');
+      }
+    };
+    [elVdc, elRef, elLoad, elSpd].forEach(el => el.addEventListener('input', updateLabels));
+    updateLabels();
+
+    btnToggle.addEventListener('click', () => {
+      running = !running;
+      btnToggle.textContent = running ? 'Pause' : 'Resume';
+    });
+    btnReset.addEventListener('click', () => {
+      wm = thetaE = thetaM = ia = ib = ic = intErr = Te = pMech = simTime = 0;
+      carX = 40;
+      rpmHist.length = refHist.length = trqHist.length = loadHist.length = 0;
+    });
+
+    // Canvases setup
+    const cMotor = document.getElementById('c-motor');
+    const cCar = document.getElementById('c-car');
+    const cSpeed = document.getElementById('c-speed');
+    const cTorque = document.getElementById('c-torque');
+
+    function resizeCanvases() {
+      [cMotor, cCar, cSpeed, cTorque].forEach(c => {
+        const rect = c.getBoundingClientRect();
+        c.width = Math.max(300, Math.floor(rect.width * devicePixelRatio));
+        c.height = Math.max(200, Math.floor(rect.height * devicePixelRatio));
+      });
+    }
+    window.addEventListener('resize', resizeCanvases);
+    resizeCanvases();
+
+    function trapEmf(ang) {
+      if (ang < Math.PI / 6) return ang / (Math.PI / 6);
+      if (ang < 5 * Math.PI / 6) return 1;
+      if (ang < 7 * Math.PI / 6) return 1 - 2 * (ang - 5 * Math.PI / 6) / (Math.PI / 3);
+      if (ang < 11 * Math.PI / 6) return -1;
+      return -1 + (ang - 11 * Math.PI / 6) / (Math.PI / 6);
+    }
+
+    function sixStepVoltage(ang, V) {
+      if (ang < Math.PI / 3) return [V, 0, V / 2, 1];
+      if (ang < 2 * Math.PI / 3) return [V, V / 2, 0, 2];
+      if (ang < Math.PI) return [V / 2, V, 0, 3];
+      if (ang < 4 * Math.PI / 3) return [0, V, V / 2, 4];
+      if (ang < 5 * Math.PI / 3) return [0, V / 2, V, 5];
+      return [V / 2, 0, V, 6];
+    }
+
+    const sectorLabels = {
+      1: 'Sector 1: A+ B-', 2: 'Sector 2: A+ C-', 3: 'Sector 3: B+ C-',
+      4: 'Sector 4: B+ A-', 5: 'Sector 5: C+ A-', 6: 'Sector 6: C+ B-'
+    };
+    const sectorCoils = {
+      1: [0, 4], 2: [0, 5], 3: [1, 5], 4: [1, 3], 5: [2, 3], 6: [2, 4]
+    };
+
+    function stepPhysics() {
+      const Vdc = parseFloat(elVdc.value);
+      const wRef = parseFloat(elRef.value) * (2 * Math.PI / 60);
+      const TL = parseFloat(elLoad.value);
+      const dt = 0.00004;
+      const subSteps = 20;
+
+      for (let i = 0; i < subSteps; i++) {
+        const ang = ((thetaE % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+        const eaS = trapEmf(ang);
+        const ebS = trapEmf((ang - 2 * Math.PI / 3 + 2 * Math.PI) % (2 * Math.PI));
+        const ecS = trapEmf((ang + 2 * Math.PI / 3) % (2 * Math.PI));
+
+        const ea = Ke * wm * eaS;
+        const eb = Ke * wm * ebS;
+        const ec = Ke * wm * ecS;
+
+        const err = wRef - wm;
+        intErr += err * dt;
+        intErr = Math.max(-50, Math.min(50, intErr));
+        let vCtrl = Kp * err + Ki * intErr;
+        vCtrl = Math.max(0, Math.min(Vdc, vCtrl));
+
+        const [va, vb, vc, sec] = sixStepVoltage(ang, vCtrl);
+        sector = sec;
+
+        const vn = ((va - ea) + (vb - eb) + (vc - ec)) / 3;
+        ia += ((va - vn - ea - R * ia) / L) * dt;
+        ib += ((vb - vn - eb - R * ib) / L) * dt;
+        ic += ((vc - vn - ec - R * ic) / L) * dt;
+
+        Te = Kt * (eaS * ia + ebS * ib + ecS * ic);
+        pMech = Te * wm;
+        wm = Math.max(0, wm + ((Te - TL - B * wm) / J) * dt);
+        thetaM += wm * dt;
+        thetaE += (P / 2) * wm * dt;
+        simTime += dt;
+      }
+
+      const rpm = wm * 60 / (2 * Math.PI);
+      const kmh = (wm / gearRatio) * wheelRadius * 3.6;
+      rpmHist.push(rpm);
+      refHist.push(parseFloat(elRef.value));
+      trqHist.push(Math.max(0, Te));
+      loadHist.push(TL);
+      if (rpmHist.length > maxHist) {
+        rpmHist.shift(); refHist.shift(); trqHist.shift(); loadHist.shift();
+      }
+
+      document.getElementById('m-kmh').textContent = `${kmh.toFixed(1)} km/h`;
+      document.getElementById('m-rpm').textContent = Math.round(rpm);
+      document.getElementById('m-trq').textContent = `${Te.toFixed(1)} N·m`;
+      document.getElementById('m-pwr').textContent = `${(pMech / 1000).toFixed(2)} kW`;
+      document.getElementById('m-sec').textContent = `S${sector}`;
+      document.getElementById('b-sector').textContent = sectorLabels[sector];
+      return kmh;
+    }
+
+    function drawMotor() {
+      const ctx = cMotor.getContext('2d');
+      const W = cMotor.width, H = cMotor.height;
+      const cx = W / 2, cy = H / 2, r = Math.min(W, H) * 0.34;
+      ctx.clearRect(0, 0, W, H);
+
+      // Stator outer ring
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 1.15, 0, Math.PI * 2);
+      ctx.strokeStyle = '#64748b';
+      ctx.lineWidth = r * 0.08;
+      ctx.stroke();
+
+      // 6 Stator coils
+      const angles = [
+        -Math.PI / 2, -Math.PI / 2 + 2 * Math.PI / 3, -Math.PI / 2 - 2 * Math.PI / 3,
+        Math.PI / 2, Math.PI / 2 + 2 * Math.PI / 3, Math.PI / 2 - 2 * Math.PI / 3
+      ];
+      const labels = ['A+', 'B+', 'C+', 'A-', 'B-', 'C-'];
+      const [hi, lo] = sectorCoils[sector];
+
+      angles.forEach((a, i) => {
+        const px = cx + Math.cos(a) * r * 0.92;
+        const py = cy + Math.sin(a) * r * 0.92;
+        ctx.beginPath();
+        ctx.arc(px, py, r * 0.16, 0, Math.PI * 2);
+        ctx.fillStyle = i === hi ? '#22c55e' : i === lo ? '#ef4444' : '#263042';
+        ctx.fill();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff';
+        ctx.font = `bold ${Math.round(r * 0.14)}px sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(labels[i], px, py);
+      });
+
+      // Rotor body
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * 0.56, 0, Math.PI * 2);
+      ctx.fillStyle = '#1e293b';
+      ctx.fill();
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+
+      // Spinning magnet bar
+      const ang = thetaM * 0.08 * parseFloat(elSpd.value);
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(ang);
+      ctx.fillStyle = '#ef4444';
+      ctx.fillRect(-r * 0.11, -r * 0.52, r * 0.22, r * 0.52);
+      ctx.fillStyle = '#3b82f6';
+      ctx.fillRect(-r * 0.11, 0, r * 0.22, r * 0.52);
+      ctx.fillStyle = '#fff';
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.09, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    function drawCar(kmh) {
+      const ctx = cCar.getContext('2d');
+      const W = cCar.width, H = cCar.height;
+      const roadY = H * 0.78;
+      ctx.clearRect(0, 0, W, H);
+
+      // Road
+      ctx.fillStyle = '#334155';
+      ctx.fillRect(0, roadY, W, H - roadY);
+      ctx.strokeStyle = '#facc15';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([W * 0.06, W * 0.04]);
+      ctx.beginPath();
+      ctx.moveTo(0, roadY + (H - roadY) * 0.45);
+      ctx.lineTo(W, roadY + (H - roadY) * 0.45);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      // Move EV Car left-to-right
+      const scale = Math.min(W, H) / 280;
+      const carW = 145 * scale, carH = 38 * scale, wheelR = 17 * scale;
+      if (running) {
+        carX += (kmh * 0.14) * parseFloat(elSpd.value) * scale;
+        if (carX > W + 40) carX = -carW - 20;
+      }
+
+      const bodyY = roadY - wheelR * 0.9 - carH;
+
+      // Headlight beam
+      const grad = ctx.createLinearGradient(carX + carW, bodyY + carH * 0.5, carX + carW + 70 * scale, bodyY + carH * 0.5);
+      grad.addColorStop(0, 'rgba(250, 204, 21, 0.55)');
+      grad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.moveTo(carX + carW, bodyY + carH * 0.35);
+      ctx.lineTo(carX + carW + 75 * scale, bodyY + carH * 0.15);
+      ctx.lineTo(carX + carW + 75 * scale, bodyY + carH * 0.95);
+      ctx.lineTo(carX + carW, bodyY + carH * 0.7);
+      ctx.closePath();
+      ctx.fill();
+
+      // Car body
+      ctx.fillStyle = '#dc2626';
+      ctx.strokeStyle = '#f8fafc';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(carX, bodyY, carW, carH, 10 * scale);
+      ctx.fill();
+      ctx.stroke();
+
+      // Cabin
+      ctx.fillStyle = '#38bdf8';
+      ctx.beginPath();
+      ctx.roundRect(carX + carW * 0.18, bodyY - 24 * scale, carW * 0.56, 26 * scale, 10 * scale);
+      ctx.fill();
+      ctx.stroke();
+
+      // Wheels
+      [carX + carW * 0.22, carX + carW * 0.78].forEach(wx => {
+        const wy = roadY - wheelR * 0.9;
+        ctx.beginPath();
+        ctx.arc(wx, wy, wheelR, 0, Math.PI * 2);
+        ctx.fillStyle = '#0f172a';
+        ctx.fill();
+        ctx.strokeStyle = '#e2e8f0';
+        ctx.lineWidth = 3 * scale;
+        ctx.stroke();
+
+        const a = thetaM * 0.08 * parseFloat(elSpd.value);
+        ctx.beginPath();
+        ctx.moveTo(wx - Math.cos(a) * wheelR * 0.8, wy - Math.sin(a) * wheelR * 0.8);
+        ctx.lineTo(wx + Math.cos(a) * wheelR * 0.8, wy + Math.sin(a) * wheelR * 0.8);
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = 2.5 * scale;
+        ctx.stroke();
+      });
+
+      // On-canvas label
+      ctx.fillStyle = '#22d3ee';
+      ctx.font = `bold ${Math.round(14 * scale)}px sans-serif`;
+      ctx.fillText(`Speed: ${kmh.toFixed(1)} km/h`, 14 * scale, 24 * scale);
+    }
+
+    function drawPlot(canvas, s1, s2, c1, c2, maxY, unit) {
+      const ctx = canvas.getContext('2d');
+      const W = canvas.width, H = canvas.height;
+      const padL = 48, padR = 14, padT = 16, padB = 22;
+      ctx.clearRect(0, 0, W, H);
+
+      // Grid
+      ctx.strokeStyle = '#252f42';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = padT + (H - padT - padB) * (i / 4);
+        ctx.beginPath(); ctx.moveTo(padL, y); ctx.lineTo(W - padR, y); ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.font = '12px sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(`${Math.round(maxY * (1 - i / 4))}`, padL - 6, y + 4);
+      }
+
+      const drawLine = (data, color, dash = false) => {
+        if (data.length < 2) return;
+        ctx.beginPath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2.2;
+        if (dash) ctx.setLineDash([6, 4]);
+        data.forEach((v, i) => {
+          const x = padL + (W - padL - padR) * (i / (maxHist - 1));
+          const y = padT + (H - padT - padB) * (1 - Math.min(maxY, Math.max(0, v)) / maxY);
+          i === 0 ? ctx.moveTo(x, y) : ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+        ctx.setLineDash([]);
+      };
+
+      drawLine(s2, c2, true);
+      drawLine(s1, c1, false);
+      ctx.fillStyle = '#cbd5e1';
+      ctx.textAlign = 'left';
+      ctx.fillText(unit, padL + 6, padT + 14);
+    }
+
+    function loop() {
+      const kmh = running ? stepPhysics() : (wm / gearRatio) * wheelRadius * 3.6;
+      drawMotor();
+      drawCar(kmh);
+      drawPlot(cSpeed, rpmHist, refHist, '#22d3ee', '#ef4444', 2600, 'RPM (Cyan: Actual, Red: Ref)');
+      drawPlot(cTorque, trqHist, loadHist, '#d946ef', '#eab308', 25, 'N·m (Magenta: Te, Yellow: Load)');
+      requestAnimationFrame(loop);
+    }
+    loop();
+  </script>
+</body>
+</html>
